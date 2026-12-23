@@ -211,3 +211,12 @@ sh uninstall.sh -y
 - 提示“同时在线上限已满”：先断开手机/电脑的校园网，或把 `kick_other` 设为 `1`。
 - 无法访问门户或下线失败：检查 DNS 是否为 `210.30.64.6`、`net.dlou.edu.cn` 是否解析到 `172.16.204.77`。
 - 手机/电脑请连接路由器自己的 Wi-Fi，不要直接连校园网 SSID，否则会占用账号名额。
+## Star History
+
+<a href="https://www.star-history.com/?repos=maowang886%2Fdlou-rjlg&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=maowang886/dlou-rjlg&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=maowang886/dlou-rjlg&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=maowang886/dlou-rjlg&type=date&legend=top-left" />
+ </picture>
+</a>
