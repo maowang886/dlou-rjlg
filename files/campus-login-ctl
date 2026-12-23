@@ -1,0 +1,176 @@
+#!/bin/sh
+# campus-login-ctl - 校园网自动登录维护工具（安装到 /usr/bin/campus-login-ctl）
+# 用法: campus-login-ctl <status|log|login|restart|start|stop|enable|disable|passwd|uninstall|help>
+
+set -u
+
+PROG=/usr/bin/campus-login.sh
+INIT=/etc/init.d/campus-login
+CONF=/etc/config/campus-login
+CRED_MODULE=/usr/lib/campus-login/credentials.sh
+LOG=/tmp/campus-login.log
+JAR=/tmp/campus-login.cookies
+USERINDEX_FILE=/tmp/campus-login.userindex
+CRED_DIR=/etc/campus-login
+
+say() { printf '%s\n' "$*"; }
+die() { printf '错误: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+用法: campus-login-ctl <命令>
+  status      查看在线状态、守护进程、开机自启
+  log         实时查看日志（Ctrl-C 退出）
+  login       手动登录一次
+  logout      账号下线（停止守护、关闭自启并注销当前会话）
+  online      重新上线（开启开机自启并启动守护）
+  restart     重启守护进程（改配置后使用）
+  start       启动守护进程
+  stop        停止守护进程
+  enable      开启开机自启
+  disable     关闭开机自启
+  passwd      交互修改学号/密码并重启守护
+  uninstall   卸载（需确认，加 -y 跳过确认）
+  help        显示本帮助
+EOF
+}
+
+[ $# -ge 1 ] || { usage; exit 64; }
+CMD="$1"
+shift
+
+case "$CMD" in
+    help|-h|--help) usage; exit 0 ;;
+esac
+
+[ "$(id -u)" = "0" ] || die "请用 root 身份执行"
+
+case "$CMD" in
+    status)
+        if [ -f "$PROG" ]; then
+            sh "$PROG" check || true
+        else
+            say "未安装: $PROG 不存在"
+        fi
+        if ps 2>/dev/null | grep -q '[c]ampus-login.sh daemon'; then
+            say "守护进程: 运行中"
+        else
+            say "守护进程: 未运行"
+        fi
+        if [ -f /etc/rc.d/S95campus-login ]; then
+            say "开机自启: 已启用"
+        else
+            say "开机自启: 未启用"
+        fi
+        ;;
+    log)
+        [ -f "$LOG" ] || die "日志文件不存在: $LOG"
+        tail -n 50 -f "$LOG"
+        ;;
+    login)
+        [ -f "$PROG" ] || die "未安装: $PROG 不存在"
+        sh "$PROG" login
+        ;;
+    logout|offline)
+        # 先停守护并关闭自启，避免刚下线又被自动登录
+        if [ -x "$INIT" ]; then
+            "$INIT" stop 2>/dev/null || true
+            "$INIT" disable 2>/dev/null || true
+        fi
+        if [ -f "$PROG" ]; then
+            sh "$PROG" logout
+            rc=$?
+        else
+            say "未安装: $PROG 不存在"
+            rc=1
+        fi
+        if [ "$rc" = "0" ]; then
+            say "已停止守护并关闭开机自启；重新上线请执行: campus-login-ctl online"
+        else
+            say "注销请求未成功（退出码 $rc）；守护已停止、开机自启已关闭"
+        fi
+        exit "$rc"
+        ;;
+    online|up)
+        [ -x "$INIT" ] || die "未安装: $INIT 不存在"
+        "$INIT" enable
+        "$INIT" restart
+        say "已开启开机自启并启动守护；稍后执行 campus-login-ctl status 查看状态"
+        ;;
+    restart|start|stop|enable|disable)
+        [ -x "$INIT" ] || die "未安装: $INIT 不存在"
+        "$INIT" "$CMD"
+        ;;
+    passwd)
+        [ -r "$CRED_MODULE" ] || die "缺少凭据模块: $CRED_MODULE"
+        . "$CRED_MODULE"
+        cred_load || true
+        if [ -n "${CAMPUS_USERNAME:-}" ] && [ -n "${CAMPUS_PASSWORD:-}" ]; then
+            new_u="$CAMPUS_USERNAME"
+            new_p="$CAMPUS_PASSWORD"
+        else
+            printf '校园网账号 [%s]: ' "${CRED_USERNAME:-}"
+            read -r new_u
+            [ -n "$new_u" ] || new_u="${CRED_USERNAME:-}"
+            [ -n "$new_u" ] || die "账号不能为空"
+            printf '新密码（输入时不显示）: '
+            if [ -t 0 ]; then
+                stty -echo 2>/dev/null || true
+                trap 'stty echo 2>/dev/null' EXIT INT TERM
+                read -r new_p
+                stty echo 2>/dev/null || true
+                trap - EXIT INT TERM
+                printf '\n'
+            else
+                read -r new_p
+            fi
+            [ -n "$new_p" ] || die "密码不能为空"
+            printf '再次输入新密码: '
+            if [ -t 0 ]; then
+                stty -echo 2>/dev/null || true
+                trap 'stty echo 2>/dev/null' EXIT INT TERM
+                read -r new_p2
+                stty echo 2>/dev/null || true
+                trap - EXIT INT TERM
+                printf '\n'
+            else
+                read -r new_p2
+            fi
+            [ "$new_p" = "$new_p2" ] || die "两次输入的密码不一致"
+        fi
+        cred_write "$new_u" "$new_p" || die "写入凭据失败"
+        unset new_p CAMPUS_PASSWORD
+        say "凭据已更新（${CRED_FILE}，权限 $(cred_file_perms)）"
+        if [ -x "$INIT" ] && { [ -f /etc/rc.d/S95campus-login ] || ps 2>/dev/null | grep -q '[c]ampus-login.sh daemon'; }; then
+            "$INIT" restart
+            say "守护进程已重启"
+        else
+            say "守护未运行，凭据已保存；需要上线请执行: campus-login-ctl online"
+        fi
+        ;;
+    uninstall)
+        if [ "${1:-}" != "-y" ] && [ "${1:-}" != "--yes" ]; then
+            printf '确认卸载 campus-login 并删除配置和凭据？[y/N] '
+            read -r ans
+            case "$ans" in
+                y|Y|yes|YES) ;;
+                *) say "已取消"; exit 0 ;;
+            esac
+        fi
+        if [ -x "$INIT" ]; then
+            "$INIT" stop 2>/dev/null || true
+            "$INIT" disable 2>/dev/null || true
+        fi
+        rm -f /usr/bin/campus-login.sh /usr/bin/campus-login-ctl \
+              /usr/lib/campus-login/credentials.sh \
+              "$CONF" "$INIT" /etc/hotplug.d/iface/99-campus-login \
+              "$CRED_DIR/credentials" "$LOG" "$JAR" "$USERINDEX_FILE"
+        rmdir /usr/lib/campus-login 2>/dev/null || true
+        rmdir "$CRED_DIR" 2>/dev/null || true
+        say "已卸载 campus-login"
+        ;;
+    *)
+        usage
+        exit 64
+        ;;
+esac

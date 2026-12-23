@@ -1,0 +1,16 @@
+#!/bin/sh
+# /etc/hotplug.d/iface/99-campus-login
+# WAN 口 ifup 后稍等片刻触发一次登录（后台执行，不阻塞热插拔流程）
+
+[ "$ACTION" = "ifup" ] || exit 0
+case "$INTERFACE" in
+	wan|wan6|wwan|*wan*) ;;
+	*) exit 0 ;;
+esac
+
+[ -x /usr/bin/campus-login.sh ] || exit 0
+
+(
+	sleep 3
+	/usr/bin/campus-login.sh login
+) >/dev/null 2>&1 &
